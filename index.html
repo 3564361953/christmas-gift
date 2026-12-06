@@ -2378,7 +2378,7 @@ var audioStarted = false;
 var Music = (function () {
   var el = null;
   var playing = false, muted = false, fadeTimer = null;
-  var TARGET_VOL = 0.72;
+  var TARGET_VOL = 0.42;
   var sfxCtx = null;
 
   function clearFade() {
@@ -2414,6 +2414,9 @@ var Music = (function () {
       el.preload = 'auto';
       el.setAttribute('playsinline', '');
       el.setAttribute('webkit-playsinline', '');
+      el.id = 'bgm';
+      el.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;';
+      document.body.appendChild(el);
       el.volume = 0.001;
       el.addEventListener('playing', function () {
         audioLive = true;
