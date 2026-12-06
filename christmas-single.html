@@ -1213,7 +1213,9 @@ function ribbonPoints() {
   var N = 460, TURNS = 3.32, pts = [];
   for (var i = 0; i < N; i++) {
     var u = i / (N - 1);
-    var y = BASE_Y + 16 + u * (HEIGHT - 44);
+    /* start and finish inside the foliage: a band that begins below the
+       cone reads as a shelf floating in the dark */
+    var y = BASE_Y + 48 + u * (HEIGHT - 96);
     var tt = (y - BASE_Y) / HEIGHT;
     /* sit just proud of the needles so the band is never swallowed, and
        settle in as it climbs where the crown is denser */
@@ -1229,7 +1231,7 @@ function ribbonPoints() {
       x: CX + Math.cos(a) * r, y: y, z: Math.sin(a) * r,
       u: u, w: w,
       r: 1.0 * sh, g: lerp(0.30, 0.62, sq), b: lerp(0.44, 0.72, sq),
-      a: 0.44 + 0.34 * sq
+      a: (0.44 + 0.34 * sq) * smooth(0.0, 0.05, u) * (1 - smooth(0.95, 1.0, u))
     });
   }
   return pts;
