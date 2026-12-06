@@ -853,6 +853,11 @@ function tick(now) {
   last = now;
   if (dt > 0.05) dt = 0.05;
   idleTime += dt;
+  /* the little gift under the tree opens on a tap and settles closed again */
+  var bgTarget = baseGift.want ? 1 : 0;
+  baseGift.p += (bgTarget - baseGift.p) * Math.min(1, dt * 7);
+  if (baseGift.p < 0.001) baseGift.p = 0;
+  if (baseGift.p > 0.999) baseGift.p = 1;
   if (frozenT !== null) {
     clock = frozenT;
   } else if (!giftOpened) {
@@ -2080,6 +2085,8 @@ function resetStory() {
   clock = 0;
   idleTime = 0;
   giftOpened = false;
+  baseGift.p = 0;
+  baseGift.want = 0;
   last = 0;
   giftChimePlayed = false;
   termEl.classList.remove('on');
@@ -2409,7 +2416,7 @@ function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
   ctx.fillRect(-36, -36, 72, 72);
   ctx.restore();
 
-  drawBow(ctx, 0, -lidH - 1, 1.08, open);
+  drawBow(ctx, 0, -lidH - 1, 1.08 - 0.18 * (1 - Math.min(1, sc / 0.7)), open);
   ctx.restore();
 
   /* bottom rim light */
@@ -2639,6 +2646,80 @@ function drawBurst(t) {
   gctx.restore();
 }
 
+/* the little gift under the tree hides one candied hawthorn skewer —
+   tap it and the lid lifts, the skewer rises, then it settles back */
+var baseGift = { p: 0, want: 0 };
+window.__baseGift = baseGift;
+
+function drawTanghulu(ctx, x, y, sc, p, alpha) {
+  if (p <= 0.005) return;
+  var e = 1 - Math.pow(1 - p, 3);
+  ctx.save();
+  ctx.globalAlpha = alpha * Math.min(1, p * 1.6);
+  ctx.translate(x, y + (1 - e) * 30);
+  ctx.scale(sc, sc);
+
+  /* soft sugar glow behind the fruit */
+  var gl = ctx.createRadialGradient(0, -46, 3, 0, -46, 52);
+  gl.addColorStop(0, 'rgba(255,120,96,0.30)');
+  gl.addColorStop(0.5, 'rgba(255,96,80,0.10)');
+  gl.addColorStop(1, 'rgba(255,80,70,0)');
+  ctx.fillStyle = gl;
+  ctx.fillRect(-56, -104, 112, 112);
+
+  /* bamboo skewer */
+  ctx.strokeStyle = '#d8c49b';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 4);
+  ctx.lineTo(0, -76);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,246,225,0.55)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(-0.7, 2);
+  ctx.lineTo(-0.7, -74);
+  ctx.stroke();
+
+  /* the hawthorns */
+  var ys = [-18, -35, -52, -68];
+  for (var i = 0; i < ys.length; i++) {
+    var cy2 = ys[i];
+    var r = 9.2;
+    var g2 = ctx.createRadialGradient(-r * 0.35, cy2 - r * 0.42, r * 0.15, 0, cy2, r * 1.15);
+    g2.addColorStop(0.00, '#ffb28f');
+    g2.addColorStop(0.26, '#f2543f');
+    g2.addColorStop(0.66, '#d13328');
+    g2.addColorStop(1.00, '#96190f');
+    ctx.fillStyle = g2;
+    ctx.beginPath();
+    ctx.arc(0, cy2, r, 0, TAU);
+    ctx.fill();
+
+    /* caramel glaze: a bright crescent along the top-left */
+    ctx.strokeStyle = 'rgba(255,226,196,0.72)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, cy2, r * 0.72, Math.PI * 1.05, Math.PI * 1.62);
+    ctx.stroke();
+
+    /* crisp specular */
+    ctx.fillStyle = 'rgba(255,246,240,0.86)';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.32, cy2 - r * 0.38, r * 0.24, r * 0.16, -0.6, 0, TAU);
+    ctx.fill();
+
+    /* a thin sugar shell catching the tree light */
+    ctx.strokeStyle = 'rgba(255,180,150,0.26)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(0, cy2, r * 0.94, Math.PI * 0.15, Math.PI * 0.55);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawGiftScene(t) {
   gctx.clearRect(0, 0, W, H);
   var introA = smooth(0.03, 0.52, t) * (1 - smooth(1.30, 2.02, t));
@@ -2666,7 +2747,7 @@ function drawGiftScene(t) {
     gctx.restore();
 
     gctx.save();
-    gctx.globalAlpha = baseA * 0.55;
+    gctx.globalAlpha = baseA * (0.48 + 0.16 * Math.sin(t * 1.7)) * (1 - 0.35 * baseGift.p);
     gctx.translate(bx, by + 2);
     gctx.scale(1, 0.20);
     var bg2 = gctx.createRadialGradient(0, 0, 2, 0, 0, 48);
@@ -2675,7 +2756,39 @@ function drawGiftScene(t) {
     gctx.fillStyle = bg2;
     gctx.fillRect(-52, -52, 104, 104);
     gctx.restore();
-    drawPresent(gctx, bx, by, 0.40, baseA * 0.98, 0, t, 1.18);
+    drawPresent(gctx, bx, by, 0.40, baseA * 0.98, baseGift.p * 0.30, t, 1.18);
+    /* a slow glint, so the little gift is discoverable without a label */
+    if (baseGift.p < 0.05) {
+      var gl = (t * 0.42 + 0.35) % 1;
+      if (gl < 0.22) {
+        var ga = Math.sin(gl / 0.22 * Math.PI) * 1.0 * baseA;
+        var gx2 = bx + 21, gy2 = by - 41;
+        gctx.save();
+        gctx.globalCompositeOperation = 'lighter';
+        var ggr = gctx.createRadialGradient(gx2, gy2, 0, gx2, gy2, 26);
+        ggr.addColorStop(0, 'rgba(255,240,248,' + (0.85 * ga).toFixed(3) + ')');
+        ggr.addColorStop(0.35, 'rgba(255,190,220,' + (0.16 * ga).toFixed(3) + ')');
+        ggr.addColorStop(1, 'rgba(255,170,210,0)');
+        gctx.fillStyle = ggr;
+        gctx.fillRect(gx2 - 26, gy2 - 26, 52, 52);
+        gctx.strokeStyle = 'rgba(255,246,252,' + (0.72 * ga).toFixed(3) + ')';
+        gctx.lineWidth = 0.9;
+        gctx.beginPath();
+        gctx.moveTo(gx2 - 13, gy2); gctx.lineTo(gx2 + 13, gy2);
+        gctx.moveTo(gx2, gy2 - 13); gctx.lineTo(gx2, gy2 + 13);
+        gctx.stroke();
+        gctx.restore();
+      }
+    }
+    /* the skewer rises out of the lid; its foot stays hidden in the box */
+    if (baseGift.p > 0.005) {
+      gctx.save();
+      gctx.beginPath();
+      gctx.rect(bx - 140, by - 260, 280, 260 - 30);
+      gctx.clip();
+      drawTanghulu(gctx, bx, by - 20, 0.66, baseGift.p, baseA);
+      gctx.restore();
+    }
   }
   drawBurst(t);
 }
@@ -2916,8 +3029,32 @@ function spawnTouchDust(clientX, clientY) {
   }
 }
 
-function startAudioOnce() {
-  nudgeAudio();
+/* world-space box around the little gift under the tree */
+function baseGiftHit(clientX, clientY) {
+  var p = clientToStage(clientX, clientY);
+  var gx = -38;                       /* world x of the gift under the tree */
+  var gy = -290;                      /* canvas y 650 mapped to world y */
+  return Math.abs(p.x - gx) < 36 && p.y > gy - 42 && p.y < gy + 34;
+}
+
+function toggleBaseGift() {
+  baseGift.want = baseGift.want ? 0 : 1;
+  if (baseGift.want && Music && Music.chime) Music.chime();
+  var wt = frozenT !== null ? frozenT : idleTime;
+  var gx = (W / 2 + CX + 6) - W / 2;
+  var gy = H / 2 - 648;
+  for (var i = 0; i < 18; i++) {
+    var a = rnd() * TAU, sp = 14 + rnd() * 44;
+    touchMotes.push({
+      x: gx + (rnd() - 0.5) * 12, y: gy + 10 + (rnd() - 0.5) * 8,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.55 + 18,
+      t0: wt, life: 0.8 + rnd() * 0.7,
+      size: 1.4 + rnd() * 2.0, a: 0.40 + rnd() * 0.35
+    });
+  }
+}
+
+function startAudioOnce() {  nudgeAudio();
   if (hintDismissed) return;
   hintDismissed = true;
   hintEl.classList.remove('on');
@@ -2934,6 +3071,11 @@ document.addEventListener('pointerdown', function (e) {
   if (e.target && e.target.closest && e.target.closest('.ctl-btn')) return;
   if (!giftOpened) {
     openGift();
+  } else if ((frozenT !== null ? frozenT : clock) > 6.6 &&
+             baseGiftHit(e.clientX, e.clientY)) {
+    toggleBaseGift();
+    spawnTouchDust(e.clientX, e.clientY);
+    return;
   }
   spawnTouchDust(e.clientX, e.clientY);
 }, { passive: true });
