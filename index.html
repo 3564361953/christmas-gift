@@ -476,55 +476,46 @@ var bgProg = makeProgram(
   'attribute vec2 aPos; varying vec2 vUv;' +
   'void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos,0.0,1.0); }',
   'precision highp float; varying vec2 vUv; uniform float uTime; uniform float uAurora;' +
-  'float hash21(vec2 p){ p = fract(p*vec2(127.31,311.71)); p += dot(p,p+47.13); return fract(p.x*p.y); }' +
-  'float vnoise(vec2 p){' +
-  '  vec2 i=floor(p), f=fract(p);' +
-  '  f=f*f*(3.0-2.0*f);' +
-  '  float a=hash21(i), b=hash21(i+vec2(1.0,0.0)), c=hash21(i+vec2(0.0,1.0)), d=hash21(i+vec2(1.0,1.0));' +
-  '  return mix(mix(a,b,f.x), mix(c,d,f.x), f.y);' +
-  '}' +
-  /* three octaves carry a curtain and keep the fill rate down */
-  'float fbm3(vec2 p){' +
-  '  float s=0.0, a=0.55;' +
-  '  for(int i=0;i<3;i++){ s+=a*vnoise(p); p=p*2.07+vec2(9.3,5.7); a*=0.5; }' +
-  '  return s;' +
-  '}' +
+  /* No hashed noise anywhere in this pass. Hash-based fbm collapses into
+     large flat blocks on mobile GPUs that only offer mediump in fragment
+     shaders; sines stay smooth at any precision. */
   'void main(){' +
   '  vec2 uv = vUv;' +
   '  float y = uv.y;' +
-  /* the sky: plum overhead, warmer haze where it meets the ground */
   '  vec3 col = mix(vec3(0.021,0.008,0.029), vec3(0.037,0.011,0.040), smoothstep(0.95,0.52,y));' +
   '  col = mix(col, vec3(0.056,0.017,0.041), smoothstep(0.40,0.02,y));' +
-  /* the glow the fir sits in */
   '  vec2 q = (uv - vec2(0.465,0.40)) * vec2(1.12,0.94);' +
   '  col += vec3(0.040,0.011,0.034) * exp(-dot(q,q)*5.2);' +
-  /* one faint band of galactic dust */
+  /* a faint band of dust, also sine-only */
   '  float gd = uv.x*1.35 + uv.y*0.62 - 0.34;' +
-  '  col += vec3(0.018,0.009,0.022) * exp(-gd*gd*8.0) * (0.55 + 0.45*vnoise(uv*3.1 + 11.0));' +
-  /* ---- aurora: two curtains, each broken into vertical rays ---- */
+  '  float gm = 0.5 + 0.5*sin(uv.x*7.3 + uv.y*4.1 + 0.8) * sin(uv.x*2.9 - uv.y*5.3 - 0.4);' +
+  '  col += vec3(0.016,0.008,0.020) * exp(-gd*gd*8.0) * gm;' +
+  /* ---- aurora: two curtains of leaning rays ---- */
   '  float t = uTime*0.010;' +
-  '  float xy = uv.x*2.2 + 0.6;' +
-  '  float c1 = sin(xy*1.55 + t*1.35)*0.075 + sin(xy*0.62 - t*0.75)*0.045;' +
-  '  float v1 = y - 0.38 - c1;' +
-  /* one noise field shapes the curtain, a second phase makes the rays */
-  '  float n1 = fbm3(vec2(xy*2.2 + t*0.40, v1*1.8 - t*0.20));' +
-  '  float ray1 = 0.5 + 0.5*sin(xy*38.0 + n1*26.0 + t*1.1);' +
-  '  ray1 = ray1*ray1*ray1;' +
-  '  float top1 = 0.16 + 0.30*vnoise(vec2(xy*1.7, t*0.35));' +
-  '  float b1 = smoothstep(-0.02,0.06,v1) * (1.0 - smoothstep(top1, top1 + 0.16, v1));' +
-  '  float a1 = smoothstep(0.30,0.74,n1) * ray1 * b1;' +
-  '  float xz = uv.x*3.0 + 4.0;' +
-  '  float c2 = sin(xz*1.20 - t*1.05)*0.060 + sin(xz*0.50 + t*0.60)*0.050;' +
-  '  float v2 = y - 0.52 - c2;' +
-  '  float n2 = fbm3(vec2(xz*3.1 - t*0.35, v2*2.4 + t*0.22));' +
-  '  float ray2 = 0.5 + 0.5*sin(xz*49.0 + n2*21.0 - t*0.8);' +
-  '  ray2 = ray2*ray2*ray2;' +
-  '  float top2 = 0.12 + 0.24*vnoise(vec2(xz*1.9 + 7.0, t*0.30));' +
-  '  float b2 = smoothstep(-0.02,0.07,v2) * (1.0 - smoothstep(top2, top2 + 0.13, v2));' +
-  '  float a2 = smoothstep(0.34,0.78,n2) * ray2 * b2;' +
+  '  float x1 = uv.x*2.2 + 0.6;' +
+  '  float sway1 = sin(x1*1.55 + t*1.35)*0.075 + sin(x1*0.62 - t*0.75)*0.045;' +
+  '  float v1 = y - 0.38 - sway1;' +
+  '  float c1 = 0.5 + 0.5*sin(x1*1.9 + t*0.30 + sin(x1*0.73 - t*0.21)*1.35);' +
+  '  float curtain1 = smoothstep(0.26, 0.88, c1);' +
+  '  float r1 = 0.5 + 0.5*sin(uv.x*74.0 + v1*6.5 + sin(uv.x*6.1 + t*0.50)*2.8 + curtain1*6.0 + t*1.05);' +
+  '  r1 = r1*r1*r1;' +
+  '  float hem1 = smoothstep(-0.02, 0.06, v1);' +
+  '  float top1 = 0.30 + 0.12*sin(x1*0.9 + 2.1) + 0.05*sin(x1*2.3 - t*0.4);' +
+  '  float crown1 = 1.0 - smoothstep(top1, top1 + 0.17, v1);' +
+  '  float a1 = curtain1 * r1 * hem1 * crown1;' +
+  '  float x2 = uv.x*3.0 + 4.0;' +
+  '  float sway2 = sin(x2*1.20 - t*1.05)*0.060 + sin(x2*0.50 + t*0.60)*0.050;' +
+  '  float v2 = y - 0.52 - sway2;' +
+  '  float c2 = 0.5 + 0.5*sin(x2*2.7 - t*0.40 + sin(x2*0.55 + t*0.30)*1.20);' +
+  '  float curtain2 = smoothstep(0.32, 0.90, c2);' +
+  '  float r2 = 0.5 + 0.5*sin(uv.x*101.0 + v2*8.0 + sin(uv.x*8.7 - t*0.40)*2.2 + curtain2*5.0 - t*0.80);' +
+  '  r2 = r2*r2*r2;' +
+  '  float hem2 = smoothstep(-0.02, 0.07, v2);' +
+  '  float top2 = 0.26 + 0.10*sin(x2*1.1 - 1.3) + 0.05*sin(x2*2.7 + t*0.30);' +
+  '  float crown2 = 1.0 - smoothstep(top2, top2 + 0.14, v2);' +
+  '  float a2 = curtain2 * r2 * hem2 * crown2;' +
   '  vec3 aur = vec3(0.60,0.13,0.38)*a1 + vec3(0.24,0.10,0.58)*a2*0.85;' +
-  /* a warm hem where the curtain meets the horizon */
-  '  aur += vec3(0.50,0.30,0.24) * a1*a1 * smoothstep(0.05,0.00,v1) * 0.9;' +
+  '  aur += vec3(0.50,0.30,0.24) * a1*a1 * smoothstep(0.05, 0.0, v1) * 0.9;' +
   '  col += aur * uAurora;' +
   /* horizon haze under the fir */
   '  float hx = (uv.x - 0.465) * 2.1;' +
@@ -534,8 +525,6 @@ var bgProg = makeProgram(
   '  vec2 vp = uv*2.0 - 1.0;' +
   '  float rr = length(vp * vec2(1.0,0.88));' +
   '  col *= 1.0 - 0.24*smoothstep(0.42,1.28,rr);' +
-  '  float n = hash21(gl_FragCoord.xy + fract(uTime)*97.0);' +
-  '  col += (n-0.5)*0.0050;' +
   '  gl_FragColor = vec4(max(col,0.0),1.0);' +
   '}'
 );
