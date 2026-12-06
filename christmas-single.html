@@ -2882,7 +2882,9 @@ var Music = (function () {
 })();
 
 function nudgeAudio() {
-  if (Music.isPlaying()) Music.nudge(); else Music.start();
+  /* only ever resume music that the gift already started — a stray
+     mousemove or focus must not bring it on by itself */
+  Music.nudge();
 }
 
 var hintDismissed = false;
