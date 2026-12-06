@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#050307">
+<meta name="theme-color" content="#100812">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -24,7 +24,8 @@
 }
 *{margin:0;padding:0;box-sizing:border-box;}
 html,body{
-  width:100%;height:100%;overflow:hidden;background:#000;
+  width:100%;height:100%;overflow:hidden;
+  background:radial-gradient(ellipse at 50% 45%,#160c18 0%,#0b060e 62%,#07040a 100%);
   overscroll-behavior:none;touch-action:none;
   -webkit-user-select:none;user-select:none;
   -webkit-tap-highlight-color:transparent;
@@ -268,6 +269,20 @@ body.frozen *{transition:none !important;animation:none !important;}
 </style>
 </head>
 <body>
+<audio id="bgm" src="bgm.mp3" preload="auto" loop playsinline webkit-playsinline aria-hidden="true" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"></audio>
+<script>
+/* The soundtrack is fetched and decoded here, in the first few milliseconds
+   of the document, while the shaders are still compiling. Nothing calls
+   play() until the gift is tapped, so the room stays quiet until she opens
+   it — but the first note is already sitting in memory by then. */
+(function () {
+  window.__t0 = (window.performance && performance.now) ? performance.now() : 0;
+  var a = document.getElementById('bgm');
+  if (!a) return;
+  try { a.volume = 0.001; } catch (e) { }
+  try { a.load(); } catch (e) { }
+})();
+</script>
 <div id="stage">
   <canvas id="gl"></canvas>
   <canvas id="gift"></canvas>
@@ -341,7 +356,14 @@ body.frozen *{transition:none !important;animation:none !important;}
   </div>
 </div>
 <script>
-(function () {
+/* Let the browser paint the lightweight packaging screen before compiling
+   shaders or allocating particle buffers. A timer backs up the frame
+   callback, so a throttled or backgrounded tab still boots. */
+var __booted = false;
+function __bootMain() {
+  if (__booted) return;
+  __booted = true;
+  (function () {
 'use strict';
 
 /* ============================================================ *
@@ -380,6 +402,7 @@ var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (
 var MAX_DPR = isMobile ? 2.5 : 2.0;
 var MAX_PX = isMobile ? 2.9e6 : 4.1e6;
 var qScale = 1;
+var allowTargets = false;
 
 function layout() {
   var vw = Math.max(1, window.innerWidth);
@@ -404,7 +427,7 @@ function layout() {
   giftC.height = glc.height;
   gl.viewport(0, 0, glc.width, glc.height);
   gctx.setTransform(RS, 0, 0, RS, 0, 0);
-  if (typeof buildTargets === 'function') buildTargets();
+  if (allowTargets && typeof buildTargets === 'function') buildTargets();
 
   stageScale = s;
 }
@@ -539,15 +562,19 @@ var treeProg = makeProgram(
   '  p.x = uPivot + px0*ca + aPos.z*sa;' +
   '  p.z = -px0*sa + aPos.z*ca;' +
   '  p.y *= uBreathe;' +
-  '  float depth = clamp(p.z/250.0,-1.0,1.0);' +
+  '  float depth = clamp(p.z/230.0,-1.0,1.0);' +
   '  float persp = 1.0 / (1.0 - p.z * 0.00052);' +
-  '  float dim = 0.56 + 0.44*(depth*0.5+0.5);' +
+  '  float near = depth*0.5+0.5;' +
+  '  float dim = 0.36 + 0.64*near;' +
   '  float vis = smoothstep(aRank, aRank+0.13, uGrow) * uFade;' +
   '  float tw = 0.78 + 0.22*sin(uTime*(0.65+aSeed*2.3) + aSeed*61.0);' +
   '  vec2 proj = vec2(uPivot + (p.x - uPivot)*persp, p.y*persp);' +
   '  gl_Position = vec4(proj/uHalf,0.0,1.0);' +
-  '  gl_PointSize = aSize*uPx*persp*(0.90+0.32*(depth*0.5+0.5));' +
-  '  vCol = aCol*dim; vA = vis*tw*uBright;' +
+  '  gl_PointSize = aSize*uPx*persp*(0.82+0.44*near);' +
+  /* cool violet at the back, warm rose at the front: depth reads as air
+     rather than as a flat silhouette */
+  '  vec3 tint = mix(vec3(0.80,0.72,1.10), vec3(1.08,0.99,0.94), near);' +
+  '  vCol = aCol*dim*tint; vA = vis*tw*uBright;' +
   '}',
   'precision highp float; varying vec3 vCol; varying float vA;' +
   'void main(){' +
@@ -787,6 +814,8 @@ var touchMotes = [];
 })();
 
 window.__seek = function (t) {
+  if (!treeGen && !treeBuildDone) beginTreeBuild();
+  if (!treeBuildDone) stepTreeBuild(1e9);
   frozenT = Math.max(0, parseFloat(t) || 0);
   giftOpened = frozenT >= 0.78;
   renderOnce();
@@ -812,7 +841,7 @@ function degrade() {
   } else if (qLevel === 3) {
     qScale = 0.62; layout();
   } else if (qLevel === 4) {
-    treeDraw = Math.floor(treeCount * 0.8);
+    if (treeBuildDone) treeDraw = Math.floor(treeCount * 0.8);
   } else {
     qDone = true;
   }
@@ -859,8 +888,8 @@ var HEIGHT = TOP_Y - BASE_Y;
 var CORE_Y = 44;
 var TOP_GLOW_Y = 296;
 
-var TREE_TARGET = isMobile ? 132000 : 200000;
-var MORPH_N = isMobile ? 15000 : 24000;
+var TREE_TARGET = isMobile ? 142000 : 210000;
+var MORPH_N = isMobile ? 14000 : 22000;
 
 function treeRadius(t) {
   t = clamp(t, 0, 1);
@@ -899,7 +928,7 @@ function sprite(x, y, hw, hh, r, g, b, a) {
 /* ============================================================
  * the fir — particles sampled along drooping branch whorls
  * ============================================================ */
-function buildTree(target) {
+function* buildTree(target) {
   var cap = Math.max(Math.round(target * 1.45), 220000) | 0;
   var arr = new Float32Array(cap * 9);
   var n = 0;
@@ -923,11 +952,11 @@ function buildTree(target) {
   var gap = HEIGHT / (layers - 1);
 
   /* ---------- trunk: a dark, narrow core that gives the turn some depth ---------- */
-  var trunkN = Math.round(1200 * dens);
+  var trunkN = Math.round(760 * dens);
   for (var k = 0; k < trunkN; k++) {
-    var tt = Math.pow(rnd(), 1.25) * 0.62;
+    var tt = Math.pow(rnd(), 1.35) * 0.64;
     var ty = BASE_Y + tt * HEIGHT * 0.985;
-    var tr = lerp(7.0, 1.2, tt) * (0.45 + rnd() * 0.65);
+    var tr = lerp(5.8, 1.0, tt) * (0.40 + rnd() * 0.62);
     var ta = rnd() * TAU;
     var tb = 0.016 + rnd() * 0.028;
     add(CX + Math.cos(ta) * tr, ty, Math.sin(ta) * tr,
@@ -973,7 +1002,7 @@ function buildTree(target) {
           var ox = (rnd() - 0.5) * spread * 2.1;
           var oy = (rnd() - 0.5) * spread * 1.9;
           var wm = 0.22 + 0.50 * s + rnd() * 0.16;
-          var br = 0.46 + 0.52 * s + rnd() * 0.10;
+          var br = (0.46 + 0.52 * s) * (0.62 + 0.58 * rnd());
           add(bw + lx * ox, by + oy, bz + lz * ox,
             1.0 * br, lerp(0.42, 0.76, wm) * br, lerp(0.54, 0.88, wm) * br,
             0.95 + rnd() * 1.5 + (s > 0.85 ? 0.35 : 0),
@@ -993,6 +1022,15 @@ function buildTree(target) {
         add(tx + Math.cos(fa) * fl, fy, tz + Math.sin(fa) * fl,
           1.0 * fb, lerp(0.52, 0.84, rnd()) * fb, lerp(0.64, 0.93, rnd()) * fb,
           0.85 + rnd() * 1.5, (fy - BASE_Y) / HEIGHT);
+      }
+
+      /* one warm lamp caught in every other branch: the only strongly
+         non-pink light in the scene, and what makes it read as Christmas */
+      if (rnd() < 0.46) {
+        var lg = 0.15 + rnd() * 0.80;
+        var ly = Math.max(floorY, y0 - droop * Math.pow(lg, 1.45));
+        add(CX + ca * L * lg, ly + (rnd() - 0.5) * 5, sa * L * lg,
+          1.0, 0.86, 0.64, 1.9 + rnd() * 1.9, (ly - BASE_Y) / HEIGHT);
       }
 
       /* secondary twigs, each with its own droop and needles */
@@ -1023,6 +1061,7 @@ function buildTree(target) {
         }
       }
     }
+    if ((i & 3) === 3) yield;
   }
 
   /* ---------- sparkle accents ---------- */
@@ -1031,8 +1070,9 @@ function buildTree(target) {
     var st2 = rnd();
     var sr2 = treeRadius(st2) * (0.20 + rnd() * 0.82);
     var sa2 = rnd() * TAU;
+    var warm = rnd() < 0.26;
     add(CX + Math.cos(sa2) * sr2, BASE_Y + st2 * HEIGHT + (rnd() - 0.5) * 8, Math.sin(sa2) * sr2,
-      1.0, 0.87, 0.94, 1.9 + rnd() * 2.8, st2);
+      1.0, warm ? 0.84 : 0.87, warm ? 0.60 : 0.94, 1.8 + rnd() * 2.9, st2);
   }
 
   /* ---------- soft body haze that knits the sprays together ---------- */
@@ -1046,7 +1086,9 @@ function buildTree(target) {
   }
 
   /* ---------- interior stardust fills whatever budget is left ---------- */
+  var fillStep = 0, structN = n;
   while (n < target && n < cap - 1) {
+    if ((++fillStep % 26000) === 0) yield;
     var u1 = 1 - Math.pow(rnd(), 0.60);
     var y1 = BASE_Y + u1 * HEIGHT + (rnd() - 0.5) * 9;
     var rad1 = treeRadius(u1) * Math.pow(rnd(), 0.55) * 0.97;
@@ -1061,6 +1103,7 @@ function buildTree(target) {
      the whole fir — the quality ladder can then thin the tree uniformly
      instead of lopping off its crown */
   for (var sh = n - 1; sh > 0; sh--) {
+    if ((sh % 24000) === 0) yield;
     var j = (rnd() * (sh + 1)) | 0;
     for (var f = 0; f < 9; f++) {
       var ta2 = arr[sh * 9 + f];
@@ -1069,13 +1112,50 @@ function buildTree(target) {
     }
   }
 
+  window.__treeStats = { total: n, structure: structN };
   return new Float32Array(arr.buffer, 0, n * 9);
 }
 
-treeData = buildTree(TREE_TARGET);
-treeCount = treeData.length / 9;
-treeDraw = treeCount;
-treeBuf = buffer(treeData, gl.STATIC_DRAW);
+/* the fir is grown in slices rather than in one blocking pass: the page
+   paints its sky and its gift first, then spends a few milliseconds per
+   frame finishing the particles. Nothing needs the fir until t≈5.1 s. */
+var treeGen = null, treeBuildDone = false;
+var nowMs = (window.performance && performance.now)
+  ? function () { return performance.now(); }
+  : function () { return Date.now(); };
+
+function beginTreeBuild() {
+  if (treeGen || treeBuildDone) return;
+  treeGen = buildTree(TREE_TARGET);
+  /* pumped on a timer rather than on rAF, so a throttled or backgrounded
+     tab still finishes the fir */
+  (function pump() {
+    if (treeBuildDone) return;
+    stepTreeBuild(6);
+    setTimeout(pump, 16);
+  })();
+}
+
+function stepTreeBuild(budgetMs) {
+  if (treeBuildDone) return true;
+  if (!treeGen) return false;
+  var t0 = nowMs();
+  for (;;) {
+    var r;
+    try { r = treeGen.next(); } catch (e) { treeGen = null; return false; }
+    if (r.done) {
+      treeData = r.value;
+      treeCount = treeData.length / 9;
+      treeDraw = treeCount;
+      try { treeBuf = buffer(treeData, gl.STATIC_DRAW); } catch (e) { }
+      treeBuildDone = true;
+      treeGen = null;
+      window.__t2 = nowMs();
+      return true;
+    }
+    if (nowMs() - t0 >= budgetMs) return false;
+  }
+}
 
 /* ============================================================
  * strip geometry (luminous line / ribbon)
@@ -1094,7 +1174,10 @@ function buildStrip(points, cross) {
     pnx = nx; pny = ny;
     for (var j = 0; j < c; j++) {
       var q = cross[j];
-      pos.push(p.x + nx * q.off, p.y + ny * q.off, p.z);
+      /* p.w lets a band turn edge-on as it wraps, which is what makes it
+         read as ribbon rather than as a painted hoop */
+      var off = q.off * (p.w === undefined ? 1 : p.w);
+      pos.push(p.x + nx * off, p.y + ny * off, p.z);
       var mul = q.mul;
       var a = q.alpha * p.a;
       col.push(p.r * mul, p.g * mul, p.b * mul, a);
@@ -1121,38 +1204,60 @@ function buildStrip(points, cross) {
   return { vbo: buffer(inter, gl.STATIC_DRAW), ibo: ib, indexCount: idx.length };
 }
 
-/* ---------- hanging ribbon ---------- */
+/* ---------- wrapping ribbon ---------- */
+/* Three calm turns that follow the fir's own silhouette. The width of the
+   band is modulated by how square-on it is to the camera (|cos a|), so as
+   it wraps it narrows to an edge and widens again — the cue that separates
+   a ribbon from a hoop. */
 function ribbonPoints() {
-  var N = 320, pts = [];
+  var N = 460, TURNS = 3.32, pts = [];
   for (var i = 0; i < N; i++) {
     var u = i / (N - 1);
-    var y = BASE_Y + 8 + u * (HEIGHT - 54);
+    var y = BASE_Y + 16 + u * (HEIGHT - 44);
     var tt = (y - BASE_Y) / HEIGHT;
-    var r = treeRadius(tt) * 0.93 + 3;
-    var a = -1.15 + u * 6.15 * TAU;
-    pts.push({ x: CX + Math.cos(a) * r, y: y, z: Math.sin(a) * r, u: u, r: 1.0, g: 0.38, b: 0.52, a: 0.82 });
+    /* sit just proud of the needles so the band is never swallowed, and
+       settle in as it climbs where the crown is denser */
+    var r = treeRadius(tt) * (1.06 + 0.02 * Math.sin(u * 9.0)) + 3.5;
+    var a = -1.55 + u * TURNS * TAU;
+    var sq = Math.abs(Math.sin(a));
+    /* the band is widest when it faces the camera and thins to an edge
+       where it turns away at the silhouette */
+    var w = 0.14 + 0.86 * Math.pow(sq, 0.70);
+    /* a satin sheen that follows the same facing */
+    var sh = 0.62 + 0.38 * sq;
+    pts.push({
+      x: CX + Math.cos(a) * r, y: y, z: Math.sin(a) * r,
+      u: u, w: w,
+      r: 1.0 * sh, g: lerp(0.30, 0.62, sq), b: lerp(0.44, 0.72, sq),
+      a: 0.44 + 0.34 * sq
+    });
   }
   return pts;
 }
 var RIBBON_CROSS = [
-  { off: -5.2, alpha: 0.00, mul: 1.18 },
-  { off: -2.4, alpha: 0.26, mul: 1.02 },
-  { off: 0.0, alpha: 1.00, mul: 1.08 },
-  { off: 2.4, alpha: 0.26, mul: 1.02 },
-  { off: 5.2, alpha: 0.00, mul: 1.18 }
+  { off: -9.6, alpha: 0.00, mul: 0.90 },
+  { off: -7.4, alpha: 0.12, mul: 1.14 },
+  { off: -4.6, alpha: 0.40, mul: 1.02 },
+  { off: -2.0, alpha: 0.76, mul: 1.00 },
+  { off: 0.0, alpha: 0.96, mul: 1.16 },
+  { off: 2.0, alpha: 0.84, mul: 1.04 },
+  { off: 4.6, alpha: 0.46, mul: 1.12 },
+  { off: 7.6, alpha: 0.12, mul: 1.06 },
+  { off: 9.8, alpha: 0.00, mul: 0.90 }
 ];
 var ribbonPts = ribbonPoints();
 ribbonGeo = buildStrip(ribbonPts, RIBBON_CROSS);
 
 /* ribbon glitter, revealed with the ribbon */
 var ribGlitter = [];
-for (var ri = 0; ri < 720; ri++) {
+for (var ri = 0; ri < 860; ri++) {
   var ru = Math.min(0.985, rnd());
   var idx = Math.floor(ru * (ribbonPts.length - 1));
   var rp = ribbonPts[idx];
+  var gw = 2 + 12 * (rp.w || 1);
   ribGlitter.push({
-    x: rp.x + (rnd() - 0.5) * 30, y: rp.y + (rnd() - 0.5) * 22, z: rp.z + (rnd() - 0.5) * 30,
-    u: ru, size: 0.8 + rnd() * 1.8, seed: rnd(), bright: 0.5 + rnd() * 0.5
+    x: rp.x + (rnd() - 0.5) * gw, y: rp.y + (rnd() - 0.5) * (gw * 0.7), z: rp.z + (rnd() - 0.5) * gw,
+    u: ru, size: 0.8 + rnd() * 1.9, seed: rnd(), bright: 0.45 + rnd() * 0.55
   });
 }
 
@@ -1738,9 +1843,9 @@ function renderScene(time) {
     gl.drawArrays(gl.POINTS, 0, dynCount);
   }
 
-  /* fir */
+  /* if the tree exists, draw it */
   var treeA = smooth(TL.grow[0] - 0.1, TL.grow[0] + 0.35, t);
-  if (treeA > 0.001) {
+  if (treeA > 0.001 && treeBuf && treeCount > 0) {
     gl.useProgram(treeProg);
     gl.bindBuffer(gl.ARRAY_BUFFER, treeBuf);
     var st2 = 9 * 4;
@@ -1756,7 +1861,7 @@ function renderScene(time) {
     gl.uniform1f(uTree.rot, rotAngle);
     gl.uniform1f(uTree.fade, treeA * 1.0);
     gl.uniform1f(uTree.breathe, 1 + 0.006 * Math.sin(t * 0.9) * smooth(7, 9, t));
-    gl.uniform1f(uTree.bright, 0.60);
+    gl.uniform1f(uTree.bright, 0.52);
     gl.uniform1f(uTree.pivot, CX);
     gl.drawArrays(gl.POINTS, 0, Math.min(treeDraw, treeCount));
   }
@@ -1783,6 +1888,7 @@ function renderScene(time) {
   }
 
   drawGiftScene(t);
+  if (window.__t1 === undefined) window.__t1 = nowMs();
   dismissGate();
 }
 
@@ -1921,14 +2027,11 @@ function openGift() {
   if (clock < 0.76) clock = 0.76;
   if (giftHitEl) giftHitEl.classList.remove('on');
   if (giftGuideEl) giftGuideEl.classList.remove('on');
-  /* if already playing gently before opening, keep the flow uninterrupted;
-     otherwise start cleanly from 0s as the gift opens */
-  if (audioLive) {
-    startAudioOnce();
-  } else if (Music && Music.restart) {
-    Music.restart();
-  } else {
-    startAudioOnce();
+  /* the tap that opens the lid is also the gesture that starts the
+     soundtrack — it is already buffered, so the first note is instant */
+  if (Music) {
+    if (Music.startFromGift) Music.startFromGift();
+    else Music.start();
   }
   if (!giftChimePlayed) {
     giftChimePlayed = true;
@@ -2000,6 +2103,44 @@ function resetStory() {
 /* ============================================================
  * 2d gift box
  * ============================================================ */
+﻿/* ============================================================
+ * 2d gift box 鈥?pearl paper, satin ribbon, a bow with real weight
+ * ============================================================ */
+var __grainPat = null;
+function giftGrain(ctx) {
+  if (__grainPat) return __grainPat;
+  var c = document.createElement('canvas');
+  c.width = 48; c.height = 48;
+  var g2 = c.getContext('2d');
+  var img = g2.createImageData(48, 48);
+  var s = 1234567;
+  for (var i = 0; i < 48 * 48; i++) {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    var v = 128 + ((s >> 16) % 100) * 0.44;
+    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  g2.putImageData(img, 0, 0);
+  __grainPat = ctx.createPattern(c, 'repeat');
+  return __grainPat;
+}
+
+function rr(ctx, x, y, w, h, r) {
+  if (r > h * 0.5) r = h * 0.5;
+  if (r > w * 0.5) r = w * 0.5;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
 function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
   boost = boost || 1;
   ctx.save();
@@ -2007,50 +2148,64 @@ function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
   ctx.translate(x, y);
   ctx.scale(sc, sc);
 
-  /* ambient bloom */
-  var glowR = 122 * (0.7 + 0.5 * boost);
-  var glow = ctx.createRadialGradient(0, -56, 2, 0, -56, glowR);
-  glow.addColorStop(0, 'rgba(255,175,203,' + (0.26 * boost) + ')');
-  glow.addColorStop(0.40, 'rgba(255,140,180,' + (0.10 * boost) + ')');
+  /* ambient bloom behind the box */
+  var glowR = 128 * (0.72 + 0.5 * boost);
+  var glow = ctx.createRadialGradient(0, -52, 2, 0, -52, glowR);
+  glow.addColorStop(0, 'rgba(255,190,212,' + (0.24 * boost) + ')');
+  glow.addColorStop(0.38, 'rgba(255,150,188,' + (0.095 * boost) + ')');
   glow.addColorStop(1, 'rgba(255,120,170,0)');
   ctx.fillStyle = glow;
-  ctx.fillRect(-glowR - 20, -56 - glowR, glowR * 2 + 40, glowR * 2 + 20);
+  ctx.fillRect(-glowR - 20, -52 - glowR, glowR * 2 + 40, glowR * 2 + 20);
 
   /* contact shadow */
   ctx.save();
-  ctx.translate(0, 3);
-  ctx.scale(1, 0.30);
-  var sh = ctx.createRadialGradient(0, 0, 2, 0, 0, 66);
-  sh.addColorStop(0, 'rgba(255,170,200,0.20)');
-  sh.addColorStop(0.6, 'rgba(255,150,190,0.06)');
-  sh.addColorStop(1, 'rgba(255,140,180,0)');
+  ctx.translate(0, 2);
+  ctx.scale(1, 0.26);
+  var sh = ctx.createRadialGradient(0, 0, 2, 0, 0, 74);
+  sh.addColorStop(0, 'rgba(20,6,14,0.42)');
+  sh.addColorStop(0.55, 'rgba(40,12,26,0.16)');
+  sh.addColorStop(1, 'rgba(60,18,36,0)');
   ctx.fillStyle = sh;
-  ctx.fillRect(-70, -70, 140, 140);
+  ctx.fillRect(-80, -80, 160, 160);
   ctx.restore();
 
-  var BW = 56, BH = 70, DX = 15, DY = -10;
+  var BW = 54, BH = 68, DX = 15, DY = -9;
+  var R = 4.2;
 
-  /* ---- body ---- */
-  var bodyGrad = ctx.createLinearGradient(-BW, -BH, BW * 0.7, 0);
-  bodyGrad.addColorStop(0, '#fcedef');
-  bodyGrad.addColorStop(0.30, '#f2d7dd');
-  bodyGrad.addColorStop(0.68, '#e0bfc8');
-  bodyGrad.addColorStop(1, '#c9a1ae');
-  ctx.fillStyle = bodyGrad;
-  ctx.beginPath();
-  ctx.moveTo(-BW, -BH);
-  ctx.lineTo(BW, -BH);
-  ctx.lineTo(BW, 0);
-  ctx.lineTo(-BW, 0);
-  ctx.closePath();
+  /* ---------- front face ---------- */
+  var body = ctx.createLinearGradient(-BW, -BH, BW * 0.85, 6);
+  body.addColorStop(0.00, '#fff4f7');
+  body.addColorStop(0.20, '#fbe0e8');
+  body.addColorStop(0.48, '#f2c6d3');
+  body.addColorStop(0.74, '#dfabbd');
+  body.addColorStop(0.92, '#c893a6');
+  body.addColorStop(1.00, '#b07f93');
+  ctx.fillStyle = body;
+  rr(ctx, -BW, -BH, BW * 2, BH + 2, R);
   ctx.fill();
 
-  /* right side */
-  var sideGrad = ctx.createLinearGradient(BW, -BH, BW + DX, 0);
-  sideGrad.addColorStop(0, '#e2bcc6');
-  sideGrad.addColorStop(0.55, '#c9a0ac');
-  sideGrad.addColorStop(1, '#ac8491');
-  ctx.fillStyle = sideGrad;
+  /* top light + bottom occlusion on the front face */
+  var topLight = ctx.createLinearGradient(0, -BH, 0, -BH + 30);
+  topLight.addColorStop(0, 'rgba(255,255,255,0.26)');
+  topLight.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = topLight;
+  rr(ctx, -BW, -BH, BW * 2, 30, R);
+  ctx.fill();
+
+  var bottomAO = ctx.createLinearGradient(0, -18, 0, 3);
+  bottomAO.addColorStop(0, 'rgba(96,52,72,0)');
+  bottomAO.addColorStop(1, 'rgba(84,44,64,0.42)');
+  ctx.fillStyle = bottomAO;
+  rr(ctx, -BW, -18, BW * 2, 20, 2);
+  ctx.fill();
+
+  /* ---------- right side face ---------- */
+  var side = ctx.createLinearGradient(BW, -BH, BW + DX, 3);
+  side.addColorStop(0.00, '#efcfd9');
+  side.addColorStop(0.35, '#d6a7b7');
+  side.addColorStop(0.72, '#b98595');
+  side.addColorStop(1.00, '#a27484');
+  ctx.fillStyle = side;
   ctx.beginPath();
   ctx.moveTo(BW, -BH);
   ctx.lineTo(BW + DX, -BH + DY);
@@ -2059,105 +2214,151 @@ function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
   ctx.closePath();
   ctx.fill();
 
-  /* top rim / interior */
-  if (open > 0.05) {
-    ctx.fillStyle = 'rgba(126,92,105,' + (0.92 * open) + ')';
+  /* a vertical sheen down the side, so it reads as a separate plane */
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  var sideSheen = ctx.createLinearGradient(BW, 0, BW + DX, 0);
+  sideSheen.addColorStop(0, 'rgba(255,225,235,0.22)');
+  sideSheen.addColorStop(0.45, 'rgba(255,215,230,0.07)');
+  sideSheen.addColorStop(1, 'rgba(255,205,225,0)');
+  ctx.fillStyle = sideSheen;
+  ctx.beginPath();
+  ctx.moveTo(BW, -BH);
+  ctx.lineTo(BW + DX, -BH + DY);
+  ctx.lineTo(BW + DX, DY);
+  ctx.lineTo(BW, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  /* ---------- interior, when the lid is up ---------- */
+  if (open > 0.04) {
+    var cavity = ctx.createLinearGradient(0, -BH - 4, 0, -BH + 16);
+    cavity.addColorStop(0, 'rgba(46,20,32,' + (0.96 * open) + ')');
+    cavity.addColorStop(0.7, 'rgba(96,44,64,' + (0.72 * open) + ')');
+    cavity.addColorStop(1, 'rgba(150,86,110,' + (0.22 * open) + ')');
+    ctx.fillStyle = cavity;
     ctx.beginPath();
-    ctx.moveTo(-BW, -BH);
+    ctx.moveTo(-BW + 1, -BH);
     ctx.lineTo(-BW + DX, -BH + DY);
     ctx.lineTo(BW + DX, -BH + DY);
-    ctx.lineTo(BW, -BH);
+    ctx.lineTo(BW - 1, -BH);
     ctx.closePath();
     ctx.fill();
 
-    /* light escaping the open box */
+    /* the light that escapes the box */
     ctx.save();
-    ctx.translate(0, -BH - 2);
-    ctx.scale(1, 0.42);
-    var og = ctx.createRadialGradient(0, 0, 2, 0, 0, 74);
-    og.addColorStop(0, 'rgba(255,246,250,' + (0.92 * open) + ')');
-    og.addColorStop(0.35, 'rgba(255,200,222,' + (0.55 * open) + ')');
-    og.addColorStop(0.75, 'rgba(255,160,198,' + (0.16 * open) + ')');
-    og.addColorStop(1, 'rgba(255,150,190,0)');
-    ctx.fillStyle = og;
-    ctx.beginPath(); ctx.arc(0, 0, 74, 0, TAU); ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(0, -BH - 1);
+    ctx.scale(0.72, 1);
+    var cone = ctx.createLinearGradient(0, 0, 0, -128);
+    cone.addColorStop(0, 'rgba(255,252,254,' + (0.80 * open) + ')');
+    cone.addColorStop(0.22, 'rgba(255,232,242,' + (0.44 * open) + ')');
+    cone.addColorStop(0.62, 'rgba(255,196,222,' + (0.13 * open) + ')');
+    cone.addColorStop(1, 'rgba(255,170,205,0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(-52, 4);
+    ctx.lineTo(-30, -128);
+    ctx.lineTo(30, -128);
+    ctx.lineTo(52, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.scale(1 / 0.72, 1);
+    ctx.scale(1, 0.34);
+    var pool = ctx.createRadialGradient(0, 0, 2, 0, 0, 96);
+    pool.addColorStop(0, 'rgba(255,250,253,' + (0.92 * open) + ')');
+    pool.addColorStop(0.34, 'rgba(255,214,232,' + (0.52 * open) + ')');
+    pool.addColorStop(0.72, 'rgba(255,168,203,' + (0.15 * open) + ')');
+    pool.addColorStop(1, 'rgba(255,150,190,0)');
+    ctx.fillStyle = pool;
+    ctx.beginPath();
+    ctx.arc(0, 0, 96, 0, TAU);
+    ctx.fill();
     ctx.restore();
 
-    var rimGlow = ctx.createLinearGradient(0, -BH - 3, 0, -BH + 3);
-    rimGlow.addColorStop(0, 'rgba(255,235,242,' + (0.95 * open) + ')');
-    rimGlow.addColorStop(1, 'rgba(255,160,195,0)');
-    ctx.fillStyle = rimGlow;
-    ctx.fillRect(-BW + 5, -BH - 3, BW * 2 - 10, 5);
-
-    /* shadow the lifted lid casts on the opening */
-    ctx.fillStyle = 'rgba(120,80,92,' + (0.18 * open) + ')';
-    ctx.fillRect(-BW + 3, -BH + 1, BW * 2 - 6, 6);
+    /* rim light along the opening */
+    var rim = ctx.createLinearGradient(0, -BH - 4, 0, -BH + 4);
+    rim.addColorStop(0, 'rgba(255,246,250,' + (0.95 * open) + ')');
+    rim.addColorStop(1, 'rgba(255,168,200,0)');
+    ctx.fillStyle = rim;
+    ctx.fillRect(-BW + 4, -BH - 4, BW * 2 - 8, 6);
   }
 
-  /* satin sheen */
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  var sheen = ctx.createLinearGradient(-BW, -BH, 10, 10);
-  sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
-  sheen.addColorStop(0.4, 'rgba(255,255,255,0.03)');
-  sheen.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = sheen;
-  ctx.fillRect(-BW, -BH, BW * 2, BH);
-  ctx.restore();
-
-  /* ribbon — vertical band, front + side */
-  function band(x0, x1, topY, botY, horizontal) {
-    var g = horizontal
-      ? ctx.createLinearGradient(0, topY, 0, botY)
-      : ctx.createLinearGradient(x0, 0, x1, 0);
-    g.addColorStop(0, '#ffd2df');
-    g.addColorStop(0.35, '#f5a6c1');
-    g.addColorStop(0.75, '#e987a7');
-    g.addColorStop(1, '#d87394');
-    ctx.fillStyle = g;
-    ctx.fillRect(x0, topY, x1 - x0, botY - topY);
+  /* ---------- ribbons on the body ---------- */
+  function satin(x0, x1, y0, y1, vert) {
+    var g = vert
+      ? ctx.createLinearGradient(x0, 0, x1, 0)
+      : ctx.createLinearGradient(0, y0, 0, y1);
+    g.addColorStop(0.00, '#ffcede');
+    g.addColorStop(0.16, '#fbc0d4');
+    g.addColorStop(0.38, '#f9b3cb');
+    g.addColorStop(0.62, '#f29ab8');
+    g.addColorStop(0.86, '#dd7f9f');
+    g.addColorStop(1.00, '#c96b8b');
+    return g;
   }
-  band(-10, 10, -BH, 0, false);
-  ctx.save();
-  ctx.translate(BW, 0);
-  ctx.transform(1, DY / (BH), 0, 1, 0, 0);
-  band(-4, 4, -BH, 0, false);
-  ctx.restore();
-  band(-BW, BW, -34, -16, true);
+  ctx.fillStyle = satin(-9, 9, 0, 0, true);
+  ctx.fillRect(-9, -BH, 18, BH);
+  ctx.fillStyle = 'rgba(255,255,255,0.42)';
+  ctx.fillRect(-2.6, -BH, 1.5, BH);
+  ctx.fillStyle = 'rgba(150,74,102,0.20)';
+  ctx.fillRect(7.2, -BH, 1.4, BH);
+
   ctx.save();
   ctx.translate(BW, 0);
   ctx.transform(1, DY / BH, 0, 1, 0, 0);
-  band(0, DX, -34, -16, true);
+  ctx.fillStyle = satin(-3.6, 3.6, 0, 0, true);
+  ctx.fillRect(-3.6, -BH, 7.2, BH);
   ctx.restore();
 
-  /* ribbon highlight + shadow */
-  ctx.fillStyle = 'rgba(255,255,255,0.32)';
-  ctx.fillRect(-7.4, -BH, 1.3, BH);
-  ctx.fillStyle = 'rgba(160,90,115,0.18)';
-  ctx.fillRect(7.6, -BH, 1.2, BH);
+  ctx.fillStyle = satin(0, 0, -32, -14, false);
+  ctx.fillRect(-BW, -32, BW * 2, 18);
+  ctx.save();
+  ctx.translate(BW, 0);
+  ctx.transform(1, DY / BH, 0, 1, 0, 0);
+  ctx.fillStyle = satin(0, 0, -32, -14, false);
+  ctx.fillRect(0, -32, DX, 18);
+  ctx.restore();
 
-  /* ---- lid ---- */
+  /* paper grain, so the box never looks like flat vector art */
+  var grain = giftGrain(ctx);
+  if (grain) {
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.085;
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.fillStyle = grain;
+    rr(ctx, -BW, -BH, BW * 2, BH + 2, R);
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = alpha;
+  }
+
+  /* ---------- lid ---------- */
   ctx.save();
   ctx.translate(0, -BH);
-  var lift = open * 31;
+  var lift = open * 34;
   ctx.translate(0, -lift);
   ctx.translate(0, -9);
-  ctx.rotate(-open * 0.05);
+  ctx.rotate(-open * 0.055);
   ctx.translate(0, 9);
 
-  var lidH = 18, LW = BW + 2;
-  var lidGrad = ctx.createLinearGradient(-LW, -lidH, LW * 0.6, 4);
-  lidGrad.addColorStop(0, '#fdf2f4');
-  lidGrad.addColorStop(0.32, '#f5dfe4');
-  lidGrad.addColorStop(0.72, '#e8cbd2');
-  lidGrad.addColorStop(1, '#d7b3be');
-  ctx.fillStyle = lidGrad;
+  var lidH = 17, LW = BW + 2;
+  var lidFront = ctx.createLinearGradient(-LW, -lidH, LW * 0.8, 4);
+  lidFront.addColorStop(0.00, '#fffafb');
+  lidFront.addColorStop(0.26, '#fbeef1');
+  lidFront.addColorStop(0.58, '#f2dbe2');
+  lidFront.addColorStop(0.84, '#dcbcc8');
+  lidFront.addColorStop(1.00, '#c9a5b3');
+  ctx.fillStyle = lidFront;
   ctx.fillRect(-LW, -lidH, LW * 2, lidH + 1);
 
-  /* lid right side — gives the slab real thickness */
+  /* lid right side */
   var lidSide = ctx.createLinearGradient(LW, -lidH, LW + DX, 0);
-  lidSide.addColorStop(0, '#d9b3bf');
-  lidSide.addColorStop(1, '#ab8492');
+  lidSide.addColorStop(0, '#dcb7c3');
+  lidSide.addColorStop(0.55, '#c395a5');
+  lidSide.addColorStop(1, '#a87b8b');
   ctx.fillStyle = lidSide;
   ctx.beginPath();
   ctx.moveTo(LW, -lidH);
@@ -2168,10 +2369,11 @@ function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
   ctx.fill();
 
   /* lid top face */
-  var topGrad = ctx.createLinearGradient(0, -lidH + DY, 0, -lidH);
-  topGrad.addColorStop(0, '#fdf4f6');
-  topGrad.addColorStop(1, '#f1dde2');
-  ctx.fillStyle = topGrad;
+  var lidTop = ctx.createLinearGradient(0, -lidH + DY, 0, -lidH + 2);
+  lidTop.addColorStop(0, '#fffdfd');
+  lidTop.addColorStop(0.5, '#fdf3f6');
+  lidTop.addColorStop(1, '#f7e6ec');
+  ctx.fillStyle = lidTop;
   ctx.beginPath();
   ctx.moveTo(-LW, -lidH);
   ctx.lineTo(-LW + DX, -lidH + DY);
@@ -2180,25 +2382,40 @@ function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
   ctx.closePath();
   ctx.fill();
 
-  /* lid edge highlight */
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.fillRect(-LW, -lidH - 0.8, LW * 2, 1);
+  /* crisp top edge + a faint shadow under the lid */
+  ctx.fillStyle = 'rgba(255,255,255,0.62)';
+  ctx.fillRect(-LW, -lidH - 0.9, LW * 2, 1.1);
+  ctx.fillStyle = 'rgba(120,70,90,0.16)';
+  ctx.fillRect(-LW + 1, 1, LW * 2 - 2, 2.4);
 
-  /* ribbon over lid */
-  band(-10, 10, -lidH, 1, false);
-  ctx.fillStyle = 'rgba(255,255,255,0.34)';
-  ctx.fillRect(-7.4, -lidH, 1.3, lidH + 1);
-  ctx.fillStyle = 'rgba(160,90,115,0.14)';
-  ctx.fillRect(7.6, -lidH, 1.2, lidH + 1);
+  /* ribbon over the lid */
+  ctx.fillStyle = satin(-9, 9, 0, 0, true);
+  ctx.fillRect(-9, -lidH, 18, lidH + 1);
+  ctx.fillStyle = 'rgba(255,255,255,0.44)';
+  ctx.fillRect(-2.6, -lidH, 1.5, lidH + 1);
+  ctx.fillStyle = 'rgba(150,74,102,0.18)';
+  ctx.fillRect(7.2, -lidH, 1.4, lidH + 1);
 
-  /* bow */
-  drawBow(ctx, 0, -lidH - 2, 1.0, open);
+  /* the bow sits on the lid and casts a little shadow onto it */
+  ctx.save();
+  ctx.translate(0, -lidH + 3);
+  ctx.scale(1, 0.30);
+  var bs = ctx.createRadialGradient(0, 0, 2, 0, 0, 34);
+  bs.addColorStop(0, 'rgba(110,60,82,0.26)');
+  bs.addColorStop(1, 'rgba(110,60,82,0)');
+  ctx.fillStyle = bs;
+  ctx.fillRect(-36, -36, 72, 72);
+  ctx.restore();
 
+  drawBow(ctx, 0, -lidH - 1, 1.08, open);
   ctx.restore();
 
   /* bottom rim light */
-  ctx.fillStyle = 'rgba(255,205,222,0.22)';
-  ctx.fillRect(-BW, -1.5, BW * 2, 1.2);
+  var brl = ctx.createLinearGradient(0, -3, 0, 2);
+  brl.addColorStop(0, 'rgba(255,214,230,0)');
+  brl.addColorStop(1, 'rgba(255,214,230,0.30)');
+  ctx.fillStyle = brl;
+  ctx.fillRect(-BW + 3, -3, BW * 2 - 6, 4);
 
   ctx.restore();
 }
@@ -2207,67 +2424,103 @@ function drawBow(ctx, cx, cy, s, open) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(s, s);
+  var puff = 1 + open * 0.14;
 
-  var loopGrad = ctx.createLinearGradient(-30, -30, 20, 8);
-  loopGrad.addColorStop(0, '#ffe3ec');
-  loopGrad.addColorStop(0.5, '#f8b3ca');
-  loopGrad.addColorStop(1, '#e88fae');
+  /* tails first, they hang behind the loops */
+  var tail = ctx.createLinearGradient(0, 2, 4, 36);
+  tail.addColorStop(0, '#f9c3d6');
+  tail.addColorStop(0.45, '#f2a8c4');
+  tail.addColorStop(1, '#d4728f');
+  ctx.fillStyle = tail;
+  ctx.beginPath();
+  ctx.moveTo(-2.5, 4);
+  ctx.bezierCurveTo(-9, 15, -17, 25, -23, 34);
+  ctx.lineTo(-14.5, 32.5);
+  ctx.bezierCurveTo(-10.5, 23, -3, 13, 4.5, 6.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(2.5, 4);
+  ctx.bezierCurveTo(9, 15, 17, 25, 23, 34);
+  ctx.lineTo(14.5, 32.5);
+  ctx.bezierCurveTo(10.5, 23, 3, 13, -4.5, 6.5);
+  ctx.closePath();
+  ctx.fill();
+  /* tail fold shadows */
+  ctx.fillStyle = 'rgba(160,80,110,0.18)';
+  ctx.beginPath();
+  ctx.moveTo(-1.5, 6);
+  ctx.bezierCurveTo(-6, 14, -11, 21, -15.5, 28);
+  ctx.lineTo(-12.5, 27);
+  ctx.bezierCurveTo(-8, 20, -3.5, 13, 1, 7);
+  ctx.closePath();
+  ctx.fill();
 
   function loop(dir) {
     ctx.save();
-    ctx.scale(dir, 1);
-    ctx.fillStyle = loopGrad;
+    ctx.scale(dir * puff, puff);
+    var g = ctx.createLinearGradient(-4, -24, -26, 4);
+    g.addColorStop(0.00, '#fff2f7');
+    g.addColorStop(0.28, '#fcd2e0');
+    g.addColorStop(0.62, '#f7aac5');
+    g.addColorStop(0.88, '#e58caa');
+    g.addColorStop(1.00, '#cf6f8f');
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(0, 2);
-    ctx.bezierCurveTo(-6, -20, -30, -25, -30, -9);
-    ctx.bezierCurveTo(-30, 4, -12, 8, 0, 2);
+    ctx.moveTo(-1.5, 2.5);
+    ctx.bezierCurveTo(-7, -19, -31, -27, -31, -10.5);
+    ctx.bezierCurveTo(-31, 3, -13, 8.5, -1.5, 2.5);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-    ctx.lineWidth = 1.1;
+
+    /* inner fold 鈥?the loop has thickness */
+    ctx.strokeStyle = 'rgba(198,110,140,0.30)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(-2, -2);
-    ctx.bezierCurveTo(-8, -16, -22, -20, -25, -12);
+    ctx.moveTo(-3, 1.5);
+    ctx.bezierCurveTo(-9, -13, -24, -19, -26.5, -10);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(150,80,105,0.20)';
-    ctx.lineWidth = 1.0;
+
+    /* top highlight along the loop's curve */
+    var hl = ctx.createLinearGradient(-30, -22, -12, -6);
+    hl.addColorStop(0, 'rgba(255,255,255,0.72)');
+    hl.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = hl;
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
-    ctx.moveTo(-1, 3);
-    ctx.bezierCurveTo(-10, 5, -20, 2, -24, -4);
+    ctx.moveTo(-7, -12.5);
+    ctx.bezierCurveTo(-12, -23, -25, -26, -28.5, -14.5);
+    ctx.stroke();
+
+    /* soft satin sheen at the outer edge */
+    ctx.strokeStyle = 'rgba(255,235,244,0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-28.5, -8);
+    ctx.bezierCurveTo(-27, 0.5, -18, 5.5, -8, 4.5);
     ctx.stroke();
     ctx.restore();
   }
   loop(-1);
   loop(1);
 
-  /* tails */
-  var tailGrad = ctx.createLinearGradient(0, 0, 0, 34);
-  tailGrad.addColorStop(0, '#f7b3ca');
-  tailGrad.addColorStop(1, '#e07f9f');
-  ctx.fillStyle = tailGrad;
-  ctx.beginPath();
-  ctx.moveTo(-2, 3);
-  ctx.bezierCurveTo(-8, 14, -16, 24, -21, 33);
-  ctx.lineTo(-13, 31);
-  ctx.bezierCurveTo(-9, 22, -2, 12, 4, 5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(2, 3);
-  ctx.bezierCurveTo(8, 14, 16, 24, 21, 33);
-  ctx.lineTo(13, 31);
-  ctx.bezierCurveTo(9, 22, 2, 12, -4, 5);
-  ctx.closePath();
-  ctx.fill();
-
   /* knot */
-  var kg = ctx.createRadialGradient(-2, -2, 1, 0, 0, 9);
-  kg.addColorStop(0, '#ffe9f0');
-  kg.addColorStop(0.6, '#f4a8c1');
-  kg.addColorStop(1, '#da7c9c');
+  var kg = ctx.createRadialGradient(-2.5, -3, 1, 0, 0.5, 10);
+  kg.addColorStop(0.00, '#fffafc');
+  kg.addColorStop(0.34, '#fbd0de');
+  kg.addColorStop(0.72, '#f0a0bd');
+  kg.addColorStop(1.00, '#d37694');
   ctx.fillStyle = kg;
   ctx.beginPath();
-  ctx.ellipse(0, 0, 8, 6.5, 0, 0, TAU);
+  ctx.ellipse(0, 0, 8.4, 6.6, 0, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(190,100,130,0.28)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+  /* knot highlight */
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.beginPath();
+  ctx.ellipse(-2.6, -2.8, 2.6, 1.5, -0.5, 0, TAU);
   ctx.fill();
 
   ctx.restore();
@@ -2440,13 +2693,16 @@ function updateDOM(t) {
  * music — embedded MP3 soundtrack ("Christmas List") with smooth
  * fade-in, seamless looping, lid-open chime, and mobile unlock
  * ============================================================ */
-var BGM_SRC = 'bgm.mp3';
 var soundEl = document.getElementById('sound');
 var audioStarted = false;
 
 var Music = (function () {
-  var el = null;
-  var playing = false, muted = false, fadeTimer = null;
+  /* the <audio> element lives in the markup with preload="auto", so the
+     track is fetched and decoded while the gate is still up. Opening the
+     gift then only has to call play() — the first note lands immediately
+     instead of waiting for a download. */
+  var el = document.getElementById('bgm');
+  var playing = false, muted = false, fadeTimer = null, wantPlay = false;
   var TARGET_VOL = 0.42;
   var sfxCtx = null;
 
@@ -2474,62 +2730,56 @@ var Music = (function () {
     }, 30);
   }
 
-  function ensureEl() {
-    if (el) return true;
-    try {
-      el = document.createElement('audio');
-      el.src = BGM_SRC;
-      el.loop = true;
-      /* stay off the network until the gift is actually opened */
-      el.preload = 'none';
-      el.setAttribute('playsinline', '');
-      el.setAttribute('webkit-playsinline', '');
-      el.id = 'bgm';
-      el.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;';
-      document.body.appendChild(el);
-      el.volume = 0.001;
-      el.addEventListener('playing', function () {
-        audioLive = true;
-        hintDismissed = true;
-        if (hintEl) hintEl.classList.remove('on');
-        updateSoundUI();
+  function marked() {
+    audioLive = true;
+    hintDismissed = true;
+    if (hintEl) hintEl.classList.remove('on');
+    updateSoundUI();
+  }
+
+  if (el) {
+    el.addEventListener('playing', marked);
+    el.volume = 0.001;
+  }
+
+  /* play() is called synchronously from the opening tap: the gesture is
+     consumed in the same task, which is what WeChat and iOS require */
+  function playNow(fadeMs) {
+    if (!el || muted) return;
+    wantPlay = true;
+    playing = true;
+    audioStarted = true;
+    var pr;
+    try { pr = el.play(); } catch (e) { return; }
+    if (pr && typeof pr.then === 'function') {
+      pr.then(function () {
+        marked();
+        fadeTo(TARGET_VOL, fadeMs || 1200);
+      }, function () {
+        /* still locked — the next touch on the page retries */
       });
-      return true;
-    } catch (e) {
-      return false;
+    } else {
+      marked();
+      fadeTo(TARGET_VOL, fadeMs || 1200);
     }
   }
 
-  function tryPlay(fadeMs) {
-    if (!ensureEl()) return;
-    if (muted) return;
-    try { el.preload = 'auto'; } catch (e) { }
-    var pr;
-    try { pr = el.play(); } catch (e) { return; }
-    var onOk = function () {
-      audioLive = true;
-      hintDismissed = true;
-      if (hintEl) hintEl.classList.remove('on');
-      fadeTo(muted ? 0 : TARGET_VOL, fadeMs || 1400);
-      updateSoundUI();
-    };
-    if (pr && typeof pr.then === 'function') {
-      pr.then(onOk, function () { /* held by autoplay policy until gesture */ });
-    } else if (!el.paused) {
-      onOk();
-    }
+  /* keep the buffer warm without touching playback */
+  function prime() {
+    if (!el) return;
+    try { el.volume = 0.001; } catch (e) { }
+    try { el.load(); } catch (e) { }
   }
 
   function nudge() {
-    if (!el) ensureEl();
-    if (!el || muted) return;
-    if (el.paused) {
-      tryPlay(1100);
-    } else if (!audioLive) {
-      audioLive = true;
-      fadeTo(TARGET_VOL, 900);
-      updateSoundUI();
+    if (!el) return;
+    if (muted) return;
+    if (!el.paused) {
+      if (!audioLive) { audioLive = true; fadeTo(TARGET_VOL, 900); updateSoundUI(); }
+      return;
     }
+    if (!playing) return;
+    playNow(900);
   }
 
   /* delicate two-note crystal chime when the gift lid lifts */
@@ -2561,34 +2811,32 @@ var Music = (function () {
   }
 
   function restart() {
-    if (!ensureEl()) return;
-    playing = true;
-    audioStarted = true;
+    if (!el) return;
     try { el.currentTime = 0; } catch (e) { }
-    if (!muted) {
-      el.volume = 0.01;
-      tryPlay(1000);
-    }
-    updateSoundUI();
+    try { el.volume = 0.02; } catch (e) { }
+    playNow(1000);
   }
 
   return {
-    start: function () {
-      if (playing) { nudge(); return; }
-      if (!ensureEl()) return;
-      playing = true;
-      audioStarted = true;
-      updateSoundUI();
-      tryPlay(1400);
+    prime: prime,
+    /* the gift is the only thing that ever starts the soundtrack */
+    startFromGift: function () {
+      if (!el) return;
+      if (muted) return;
+      if (!el.paused) { marked(); fadeTo(TARGET_VOL, 900); return; }
+      try { el.currentTime = 0; } catch (e) { }
+      playNow(1200);
     },
+    start: function () { playNow(1200); },
     nudge: nudge,
     toggle: function () {
-      if (!el) { this.start(); return; }
+      if (!el) return;
       muted = !muted;
       if (muted) {
         fadeTo(0, 450);
       } else {
-        tryPlay(600);
+        playing = true;
+        playNow(700);
       }
       updateSoundUI();
     },
@@ -2598,7 +2846,7 @@ var Music = (function () {
     },
     resumeBg: function () {
       if (!el || muted || !audioLive) return;
-      if (el.paused) tryPlay(500);
+      if (el.paused) playNow(500);
     },
     isMuted: function () { return muted; },
     isPlaying: function () { return playing; },
@@ -2723,16 +2971,23 @@ document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
  * ============================================================ */
 buildTerminal();
 applyEnMask(0);
-buildTargets();
-  /* preload the soundtrack; if the browser allows autoplay it fades in right away,
-     otherwise tapping the gift box starts it cleanly from 0s */
-  Music.start();
+Music.prime();          /* buffer the track only: silence until the lid lifts */
 updateSoundUI();
 if (frozenT !== null) document.body.classList.add('frozen');
-renderOnce();
-requestAnimationFrame(function (t) { last = t; requestAnimationFrame(tick); });
+renderOnce();           /* sky + gift are on screen here; the gate lifts now */
+requestAnimationFrame(function () {
+  /* everything heavy waits for that first painted frame */
+  allowTargets = true;
+  buildTargets();
+  beginTreeBuild();
+  last = 0;
+  requestAnimationFrame(tick);
+});
 
 })();
+}
+requestAnimationFrame(function () { setTimeout(__bootMain, 0); });
+setTimeout(__bootMain, 160);
 </script>
 </body>
 </html>
