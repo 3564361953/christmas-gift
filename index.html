@@ -2355,7 +2355,7 @@ function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
 
   var lidH = 17, LW = BW + 2;
   var lidFront = ctx.createLinearGradient(-LW, -lidH, LW * 0.8, 4);
-  lidFront.addColorStop(0.00, '#fffafb');
+  lidFront.addColorStop(0.00, '#fdf1f5');
   lidFront.addColorStop(0.26, '#fbeef1');
   lidFront.addColorStop(0.58, '#f2dbe2');
   lidFront.addColorStop(0.84, '#dcbcc8');
@@ -2379,9 +2379,9 @@ function drawPresent(ctx, x, y, sc, alpha, open, time, boost) {
 
   /* lid top face */
   var lidTop = ctx.createLinearGradient(0, -lidH + DY, 0, -lidH + 2);
-  lidTop.addColorStop(0, '#fffdfd');
-  lidTop.addColorStop(0.5, '#fdf3f6');
-  lidTop.addColorStop(1, '#f7e6ec');
+  lidTop.addColorStop(0, '#fdf0f4');
+  lidTop.addColorStop(0.5, '#f7e2e9');
+  lidTop.addColorStop(1, '#eed3dd');
   ctx.fillStyle = lidTop;
   ctx.beginPath();
   ctx.moveTo(-LW, -lidH);
