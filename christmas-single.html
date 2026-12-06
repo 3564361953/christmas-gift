@@ -483,37 +483,59 @@ var bgProg = makeProgram(
   '  float a=hash21(i), b=hash21(i+vec2(1.0,0.0)), c=hash21(i+vec2(0.0,1.0)), d=hash21(i+vec2(1.0,1.0));' +
   '  return mix(mix(a,b,f.x), mix(c,d,f.x), f.y);' +
   '}' +
-  'float fbm(vec2 p){' +
+  /* three octaves carry a curtain and keep the fill rate down */
+  'float fbm3(vec2 p){' +
   '  float s=0.0, a=0.55;' +
-  '  for(int i=0;i<4;i++){ s+=a*vnoise(p); p=p*2.03+vec2(11.3,7.7); a*=0.5; }' +
+  '  for(int i=0;i<3;i++){ s+=a*vnoise(p); p=p*2.07+vec2(9.3,5.7); a*=0.5; }' +
   '  return s;' +
   '}' +
   'void main(){' +
-  '  vec2 p = vUv*2.0-1.0; vec2 q = p*vec2(1.0,0.94);' +
-  '  float r = length(q);' +
-  '  vec3 col = mix(vec3(0.011,0.0045,0.013), vec3(0.0055,0.0022,0.0078), smoothstep(0.0,1.0,vUv.y));' +
-  '  vec2 tq = (vUv - vec2(0.465, 0.44)) * vec2(1.25, 0.92);' +
-  '  col += vec3(0.032,0.0065,0.028)*exp(-dot(tq,tq)*4.2);' +
-  '  col *= 1.0 - 0.46*smoothstep(0.28,1.26,r);' +
-  /* aurora: slow curtains of rose, blush and violet over the upper sky */
-  '  float t = uTime*0.014;' +
-  '  float wave = sin(vUv.x*4.2 + t*2.4)*0.055 + sin(vUv.x*7.6 - t*1.7)*0.025;' +
-  '  vec2 a1 = vec2(vUv.x*3.4 + t*2.0, (vUv.y + wave)*0.68 - t*0.44);' +
-  '  vec2 a2 = vec2(vUv.x*5.8 - t*1.4 + 9.0, (vUv.y - wave*0.7)*1.12 - t*0.26);' +
-  '  float curtainA = fbm(a1);' +
-  '  float curtainB = fbm(a2);' +
-  '  float streaks = 0.72 + 0.28*sin(vUv.x*34.0 + curtainA*6.5 + t*3.0);' +
-  '  float band = smoothstep(0.08,0.44,vUv.y + wave) * (1.0 - smoothstep(0.76,1.04,vUv.y + wave));' +
-  '  float ribbonA = pow(smoothstep(0.44,0.72,curtainA), 1.45) * band * streaks;' +
-  '  float ribbonB = pow(smoothstep(0.48,0.76,curtainB), 1.80) * band * 0.80;' +
-  '  vec3 aurora = vec3(0.56,0.11,0.38)*ribbonA + vec3(0.26,0.10,0.54)*ribbonB + vec3(0.68,0.28,0.48)*ribbonA*ribbonB*0.85;' +
-  '  col += aurora * uAurora;' +
-  /* subtle ground horizon haze under the fir */
-  '  float gx = (vUv.x - 0.465) * 2.1;' +
-  '  float gy = (vUv.y - 0.085) * 7.8;' +
-  '  col += vec3(0.042,0.012,0.028) * exp(-(gx*gx + gy*gy)) * smoothstep(0.0,0.25,uAurora);' +
+  '  vec2 uv = vUv;' +
+  '  float y = uv.y;' +
+  /* the sky: plum overhead, warmer haze where it meets the ground */
+  '  vec3 col = mix(vec3(0.021,0.008,0.029), vec3(0.037,0.011,0.040), smoothstep(0.95,0.52,y));' +
+  '  col = mix(col, vec3(0.056,0.017,0.041), smoothstep(0.40,0.02,y));' +
+  /* the glow the fir sits in */
+  '  vec2 q = (uv - vec2(0.465,0.40)) * vec2(1.12,0.94);' +
+  '  col += vec3(0.040,0.011,0.034) * exp(-dot(q,q)*5.2);' +
+  /* one faint band of galactic dust */
+  '  float gd = uv.x*1.35 + uv.y*0.62 - 0.34;' +
+  '  col += vec3(0.018,0.009,0.022) * exp(-gd*gd*8.0) * (0.55 + 0.45*vnoise(uv*3.1 + 11.0));' +
+  /* ---- aurora: two curtains, each broken into vertical rays ---- */
+  '  float t = uTime*0.010;' +
+  '  float xy = uv.x*2.2 + 0.6;' +
+  '  float c1 = sin(xy*1.55 + t*1.35)*0.075 + sin(xy*0.62 - t*0.75)*0.045;' +
+  '  float v1 = y - 0.38 - c1;' +
+  /* one noise field shapes the curtain, a second phase makes the rays */
+  '  float n1 = fbm3(vec2(xy*2.2 + t*0.40, v1*1.8 - t*0.20));' +
+  '  float ray1 = 0.5 + 0.5*sin(xy*38.0 + n1*26.0 + t*1.1);' +
+  '  ray1 = ray1*ray1*ray1;' +
+  '  float top1 = 0.16 + 0.30*vnoise(vec2(xy*1.7, t*0.35));' +
+  '  float b1 = smoothstep(-0.02,0.06,v1) * (1.0 - smoothstep(top1, top1 + 0.16, v1));' +
+  '  float a1 = smoothstep(0.30,0.74,n1) * ray1 * b1;' +
+  '  float xz = uv.x*3.0 + 4.0;' +
+  '  float c2 = sin(xz*1.20 - t*1.05)*0.060 + sin(xz*0.50 + t*0.60)*0.050;' +
+  '  float v2 = y - 0.52 - c2;' +
+  '  float n2 = fbm3(vec2(xz*3.1 - t*0.35, v2*2.4 + t*0.22));' +
+  '  float ray2 = 0.5 + 0.5*sin(xz*49.0 + n2*21.0 - t*0.8);' +
+  '  ray2 = ray2*ray2*ray2;' +
+  '  float top2 = 0.12 + 0.24*vnoise(vec2(xz*1.9 + 7.0, t*0.30));' +
+  '  float b2 = smoothstep(-0.02,0.07,v2) * (1.0 - smoothstep(top2, top2 + 0.13, v2));' +
+  '  float a2 = smoothstep(0.34,0.78,n2) * ray2 * b2;' +
+  '  vec3 aur = vec3(0.60,0.13,0.38)*a1 + vec3(0.24,0.10,0.58)*a2*0.85;' +
+  /* a warm hem where the curtain meets the horizon */
+  '  aur += vec3(0.50,0.30,0.24) * a1*a1 * smoothstep(0.05,0.00,v1) * 0.9;' +
+  '  col += aur * uAurora;' +
+  /* horizon haze under the fir */
+  '  float hx = (uv.x - 0.465) * 2.1;' +
+  '  float hy = (y - 0.075) * 7.0;' +
+  '  col += vec3(0.055,0.016,0.036) * exp(-(hx*hx + hy*hy)) * 0.90;' +
+  /* the corners stay plum — never black */
+  '  vec2 vp = uv*2.0 - 1.0;' +
+  '  float rr = length(vp * vec2(1.0,0.88));' +
+  '  col *= 1.0 - 0.24*smoothstep(0.42,1.28,rr);' +
   '  float n = hash21(gl_FragCoord.xy + fract(uTime)*97.0);' +
-  '  col += (n-0.5)*0.0055;' +
+  '  col += (n-0.5)*0.0050;' +
   '  gl_FragColor = vec4(max(col,0.0),1.0);' +
   '}'
 );
@@ -1538,7 +1560,7 @@ function updateScene(time) {
   var treeFade = smooth(TL.grow[0] - 0.1, TL.grow[0] + 0.35, t);
 
   /* ---- starfield ---- */
-  var starA = smooth(TL.stars[0], TL.stars[1], t);
+  var starA = 0.30 + 0.70 * smooth(TL.stars[0], TL.stars[1], t);
   if (starA > 0.001) {
     for (var i = 0; i < stars.length; i++) {
       var s = stars[i];
@@ -1824,7 +1846,7 @@ function renderScene(time) {
   setAttrib(bgProg, 'aPos', 2, 8, 0);
   var bgT = frozenT !== null ? t : idleTime;
   gl.uniform1f(uBg.time, bgT);
-  gl.uniform1f(uBg.aurora, 0.150 + 0.105 * smooth(1.0, 6.0, Math.max(t, bgT * 0.45)));
+  gl.uniform1f(uBg.aurora, 0.19 + 0.08 * smooth(1.0, 6.0, Math.max(t, bgT * 0.45)));
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
   gl.enable(gl.BLEND);
